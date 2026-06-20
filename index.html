@@ -1,0 +1,890 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Infiltrate</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css" />
+<style>
+  :root {
+    --bg: #11151c;
+    --panel: #1b212c;
+    --accent: #4fd1c5;
+    --danger: #ff5d6c;
+    --warn: #ffb347;
+    --text: #e8edf2;
+    --muted: #7c8a9a;
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    overflow: hidden;
+    height: 100%;
+    width: 100%;
+    touch-action: none;
+  }
+
+  #app {
+    position: relative;
+    height: 100vh;
+    width: 100vw;
+  }
+
+  #map {
+    position: absolute;
+    inset: 0;
+    background: var(--bg);
+  }
+
+  /* Dark theme tile filter — CartoDB dark tiles are already dark,
+     this just deepens contrast slightly to match the panel palette */
+  #map .leaflet-tile-pane {
+    filter: saturate(0.85) brightness(0.95);
+  }
+
+  .leaflet-control-attribution {
+    background: rgba(17,21,28,0.6) !important;
+    color: var(--muted) !important;
+    font-size: 9px !important;
+  }
+  .leaflet-control-attribution a { color: var(--muted) !important; }
+  .leaflet-control-zoom { display: none; }
+
+  #hud {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 500;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 12px 16px;
+    background: linear-gradient(to bottom, rgba(17,21,28,0.95), rgba(17,21,28,0));
+    pointer-events: none;
+  }
+
+  .hud-block {
+    background: var(--panel);
+    border-radius: 12px;
+    padding: 8px 14px;
+    font-size: 14px;
+    font-weight: 600;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.3);
+    pointer-events: auto;
+  }
+
+  .hud-block.level { color: var(--accent); }
+  .hud-block.timer { color: var(--warn); font-variant-numeric: tabular-nums; }
+  .hud-block.timer.low { color: var(--danger); }
+
+  #overlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(10, 12, 16, 0.88);
+    z-index: 600;
+    flex-direction: column;
+    text-align: center;
+    padding: 24px;
+  }
+
+  #overlay.hidden { display: none; }
+
+  #overlay h1 {
+    font-size: 28px;
+    margin: 0 0 6px;
+    letter-spacing: 0.5px;
+  }
+
+  #overlay h1.success { color: var(--accent); }
+  #overlay h1.fail { color: var(--danger); }
+
+  #overlay p {
+    color: var(--muted);
+    font-size: 15px;
+    margin: 4px 0 20px;
+    max-width: 320px;
+    line-height: 1.4;
+  }
+
+  .btn {
+    background: var(--accent);
+    color: #0a1015;
+    border: none;
+    border-radius: 14px;
+    padding: 16px 36px;
+    font-size: 17px;
+    font-weight: 700;
+    cursor: pointer;
+    box-shadow: 0 4px 14px rgba(79, 209, 197, 0.35);
+    transition: transform 0.1s ease;
+  }
+
+  .btn:active { transform: scale(0.96); }
+
+  .btn.secondary {
+    background: transparent;
+    color: var(--text);
+    border: 1px solid var(--muted);
+    box-shadow: none;
+  }
+
+  #confirmRow {
+    display: flex;
+    gap: 12px;
+    margin-top: 4px;
+  }
+
+  #stats {
+    display: flex;
+    gap: 18px;
+    margin: 6px 0 18px;
+    font-size: 13px;
+    color: var(--muted);
+  }
+
+  #stats b { color: var(--text); font-size: 16px; display: block; }
+
+  #confirmMap {
+    width: 280px;
+    height: 280px;
+    border-radius: 14px;
+    margin-bottom: 14px;
+    overflow: hidden;
+    display: none;
+  }
+
+  #gpsStatus {
+    position: absolute;
+    top: 64px;
+    left: 16px;
+    z-index: 500;
+    font-size: 11px;
+    color: var(--muted);
+    background: var(--panel);
+    padding: 5px 10px;
+    border-radius: 8px;
+    pointer-events: none;
+  }
+  #gpsStatus.warn { color: var(--warn); }
+  #gpsStatus.err { color: var(--danger); }
+
+  #devPanel {
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    z-index: 500;
+    background: var(--panel);
+    padding: 10px 14px 16px;
+    font-size: 12px;
+    color: var(--muted);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    border-top: 1px solid #2a323e;
+  }
+
+  #devPanel.hidden { display: none; }
+
+  #devPanel .row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+
+  .dpad {
+    display: grid;
+    grid-template-columns: 44px 44px 44px;
+    grid-template-rows: 44px 44px 44px;
+    gap: 4px;
+    margin: 4px auto;
+  }
+
+  .dpad button {
+    background: #2a323e;
+    border: none;
+    border-radius: 8px;
+    color: var(--text);
+    font-size: 18px;
+    cursor: pointer;
+  }
+
+  .dpad button:active { background: var(--accent); }
+
+  #toggleDev {
+    position: absolute;
+    bottom: 10px;
+    right: 10px;
+    z-index: 500;
+    background: var(--panel);
+    border: 1px solid #2a323e;
+    color: var(--muted);
+    border-radius: 8px;
+    padding: 6px 10px;
+    font-size: 11px;
+    cursor: pointer;
+  }
+
+  #spottedFlash {
+    position: absolute;
+    inset: 0;
+    background: var(--danger);
+    opacity: 0;
+    pointer-events: none;
+    z-index: 450;
+    transition: opacity 0.15s ease;
+  }
+
+  #spottedBar {
+    position: absolute;
+    bottom: 90px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 70%;
+    max-width: 280px;
+    height: 8px;
+    background: #2a323e;
+    border-radius: 4px;
+    overflow: hidden;
+    z-index: 480;
+    opacity: 0;
+    transition: opacity 0.2s ease;
+  }
+
+  #spottedBar.visible { opacity: 1; }
+
+  #spottedBarFill {
+    height: 100%;
+    width: 0%;
+    background: var(--danger);
+    transition: width 0.05s linear;
+  }
+
+  #distReadout {
+    position: absolute;
+    bottom: 24px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 480;
+    font-size: 13px;
+    color: var(--muted);
+    background: rgba(17,21,28,0.7);
+    padding: 4px 12px;
+    border-radius: 8px;
+    pointer-events: none;
+  }
+
+  /* custom divIcon markers */
+  .gps-dot {
+    border-radius: 50%;
+    box-shadow: 0 0 0 2px rgba(0,0,0,0.3);
+  }
+  .player-dot { background: #ffffff; }
+  .player-dot.spotted { background: var(--warn); }
+  .start-dot { background: var(--accent); opacity: 0.7; }
+  .dest-dot { background: var(--warn); }
+  .enemy-dot { background: var(--danger); }
+</style>
+</head>
+<body>
+<div id="app">
+
+  <div id="map"></div>
+  <div id="spottedFlash"></div>
+
+  <div id="hud">
+    <div class="hud-block level">Level <span id="levelNum">1</span></div>
+    <div class="hud-block timer" id="timerBlock">0:00</div>
+  </div>
+
+  <div id="gpsStatus">GPS: mock mode</div>
+  <div id="spottedBar"><div id="spottedBarFill"></div></div>
+  <div id="distReadout" style="display:none;"></div>
+
+  <div id="overlay">
+    <h1 id="overlayTitle">Infiltrate</h1>
+    <p id="overlaySub">Get from start to the destination without being seen. Walking through a patrol's cone starts a "spotted" timer — back out before it fills and you're safe.</p>
+    <div id="confirmMap"></div>
+    <div id="stats" style="display:none"></div>
+    <button class="btn" id="primaryBtn">Start</button>
+    <div id="confirmRow" style="display:none"></div>
+  </div>
+
+  <button id="toggleDev">DEV</button>
+  <div id="devPanel" class="hidden">
+    <div class="row"><span>Mock movement override</span>
+      <label><input type="checkbox" id="mockToggle"> use keys instead of real GPS</label>
+    </div>
+    <div class="dpad">
+      <span></span><button data-dir="up">↑</button><span></span>
+      <button data-dir="left">←</button><span></span><button data-dir="right">→</button>
+      <span></span><button data-dir="down">↓</button><span></span>
+    </div>
+    <div class="row"><span>Simulated GPS error: <b id="gpsErrLabel">0m</b></span>
+      <input type="range" id="gpsErrSlider" min="0" max="25" value="0" style="width:140px;">
+    </div>
+  </div>
+
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
+<script>
+(function () {
+  "use strict";
+
+  if (typeof L === "undefined") {
+    document.body.innerHTML = '<div style="display:flex;align-items:center;justify-content:center;height:100vh;color:#e8edf2;font-family:sans-serif;text-align:center;padding:24px;">' +
+      '<div><h2 style="color:#ff5d6c;">Map library failed to load</h2>' +
+      '<p style="color:#7c8a9a;max-width:320px;">This usually means the network blocked cdnjs.cloudflare.com. If you\'re testing this as a downloaded file, try opening it in a regular browser tab instead of an embedded preview, or check your network/firewall settings.</p></div></div>';
+    return;
+  }
+
+  // ---------- Config ----------
+  const CONFIG = {
+    playerSpeed: 1.4,          // meters/sec, real-world walking pace (used as reference only; real GPS drives actual position)
+    mockKeySpeed: 4.5,         // meters/sec for keyboard/d-pad testing — faster than walking pace since holding a key isn't a real walking proxy
+    spottedFillTime: 1.6,      // seconds inside a cone before caught
+    spottedDrainRate: 2.2,
+    baseLevelDistance: 90,     // meters
+    distanceGrowthPerLevel: 18,
+    baseTimeLimit: 75,
+    timeShrinkPerLevel: 4,
+    minTimeLimit: 30,
+    coneRange: 32,             // meters
+    coneHalfAngleDeg: 32,
+    enemyPatrolAngularSpeed: 0.12, // rad/sec baseline around patrol circle
+  };
+
+  const EARTH_R = 6371000; // meters
+
+  // ---------- Geo helpers ----------
+  // Convert meter offsets (dx east, dy north) to lat/lng relative to an origin
+  function offsetToLatLng(origin, dxMeters, dyMeters) {
+    const lat = origin.lat + (dyMeters / EARTH_R) * (180 / Math.PI);
+    const lng = origin.lng + (dxMeters / (EARTH_R * Math.cos(origin.lat * Math.PI / 180))) * (180 / Math.PI);
+    return { lat, lng };
+  }
+
+  // Convert lat/lng back to meter offsets from an origin (for game-logic math, distances, angles)
+  function latLngToOffset(origin, point) {
+    const dy = (point.lat - origin.lat) * Math.PI / 180 * EARTH_R;
+    const dx = (point.lng - origin.lng) * Math.PI / 180 * EARTH_R * Math.cos(origin.lat * Math.PI / 180);
+    return { x: dx, y: dy };
+  }
+
+  function metersBetween(a, b) {
+    const o = latLngToOffset(a, b);
+    return Math.hypot(o.x, o.y);
+  }
+
+  function bearingBetween(a, b) {
+    // returns angle in standard math convention (atan2 of meter offsets), not compass bearing
+    const o = latLngToOffset(a, b);
+    return Math.atan2(o.y, o.x);
+  }
+
+  function rand(min, max) { return Math.random() * (max - min) + min; }
+
+  function formatTime(t) {
+    const m = Math.floor(t / 60);
+    const s = Math.floor(t % 60);
+    return m + ":" + (s < 10 ? "0" : "") + s;
+  }
+
+  // ---------- State ----------
+  let level = 1;
+  let originLatLng = null;       // first GPS fix or fallback, used as math origin
+  let playerLatLng = null;
+  let startLatLng = null;
+  let destLatLng = null;
+  let enemies = [];               // each: { centerLatLng, radius(m), angle, angularSpeed, facing }
+  let timeLimit = CONFIG.baseTimeLimit;
+  let timeRemaining = timeLimit;
+  let spottedAmount = 0;
+  let gameState = "menu";          // menu | confirm | playing | win | lose
+  let lastTick = null;
+  let gpsErrorMeters = 0;
+  let keysHeld = {};
+  let useMock = false;
+  let bestTimes = {};
+  let watchId = null;
+
+  // Leaflet objects
+  let map, playerMarker, startMarker, destMarker;
+  let enemyMarkers = [];
+  let coneLayers = [];
+  let confirmMapInstance = null;
+
+  // ---------- DOM refs ----------
+  const overlay = document.getElementById("overlay");
+  const overlayTitle = document.getElementById("overlayTitle");
+  const overlaySub = document.getElementById("overlaySub");
+  const primaryBtn = document.getElementById("primaryBtn");
+  const confirmRow = document.getElementById("confirmRow");
+  const confirmMapEl = document.getElementById("confirmMap");
+  const statsEl = document.getElementById("stats");
+  const levelNumEl = document.getElementById("levelNum");
+  const timerBlock = document.getElementById("timerBlock");
+  const spottedFlash = document.getElementById("spottedFlash");
+  const spottedBar = document.getElementById("spottedBar");
+  const spottedBarFill = document.getElementById("spottedBarFill");
+  const distReadout = document.getElementById("distReadout");
+  const devPanel = document.getElementById("devPanel");
+  const toggleDevBtn = document.getElementById("toggleDev");
+  const gpsErrSlider = document.getElementById("gpsErrSlider");
+  const gpsErrLabel = document.getElementById("gpsErrLabel");
+  const mockToggle = document.getElementById("mockToggle");
+  const gpsStatusEl = document.getElementById("gpsStatus");
+
+  // ---------- Map setup ----------
+  const DARK_TILE_URL = "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png";
+  const DARK_TILE_ATTRIB = '&copy; <a href="https://carto.com/attributions">CARTO</a> &copy; OpenStreetMap contributors';
+
+  function initMap(center) {
+    map = L.map("map", {
+      zoomControl: false,
+      attributionControl: true,
+      dragging: false,      // locked to follow player; toggle true if you want free-pan later
+      scrollWheelZoom: false,
+      doubleClickZoom: false,
+      touchZoom: false,
+    }).setView([center.lat, center.lng], 18);
+
+    L.tileLayer(DARK_TILE_URL, {
+      attribution: DARK_TILE_ATTRIB,
+      maxZoom: 20,
+      subdomains: "abcd",
+    }).addTo(map);
+  }
+
+  function makeDotIcon(className, size) {
+    return L.divIcon({
+      className: "gps-dot " + className,
+      iconSize: [size, size],
+      html: "",
+    });
+  }
+
+  function setupGameLayers() {
+    // clear old layers
+    if (playerMarker) map.removeLayer(playerMarker);
+    if (startMarker) map.removeLayer(startMarker);
+    if (destMarker) map.removeLayer(destMarker);
+    enemyMarkers.forEach(m => map.removeLayer(m));
+    coneLayers.forEach(c => map.removeLayer(c));
+    enemyMarkers = [];
+    coneLayers = [];
+
+    startMarker = L.marker([startLatLng.lat, startLatLng.lng], { icon: makeDotIcon("start-dot", 14) }).addTo(map);
+    destMarker = L.marker([destLatLng.lat, destLatLng.lng], { icon: makeDotIcon("dest-dot", 16) }).addTo(map);
+
+    for (const e of enemies) {
+      const marker = L.marker([e.centerLatLng.lat, e.centerLatLng.lng], { icon: makeDotIcon("enemy-dot", 12) }).addTo(map);
+      enemyMarkers.push(marker);
+      const cone = L.polygon([[0,0]], { color: "#ff5d6c", weight: 1, fillColor: "#ff5d6c", fillOpacity: 0.16, opacity: 0.45 }).addTo(map);
+      coneLayers.push(cone);
+    }
+
+    playerMarker = L.marker([playerLatLng.lat, playerLatLng.lng], { icon: makeDotIcon("player-dot", 16), zIndexOffset: 1000 }).addTo(map);
+  }
+
+  function updateConePolygon(coneLayer, enemy) {
+    const epos = enemy.posLatLng;
+    const facing = enemy.facing;
+    const half = CONFIG.coneHalfAngleDeg * Math.PI / 180;
+    const steps = 10;
+    const pts = [[epos.lat, epos.lng]];
+    for (let i = 0; i <= steps; i++) {
+      const a = facing - half + (2 * half) * (i / steps);
+      const dx = Math.cos(a) * CONFIG.coneRange;
+      const dy = Math.sin(a) * CONFIG.coneRange;
+      const p = offsetToLatLng(epos, dx, dy);
+      pts.push([p.lat, p.lng]);
+    }
+    coneLayer.setLatLngs(pts);
+  }
+
+  // ---------- Level setup ----------
+  function setupLevel(lvl) {
+    const distance = CONFIG.baseLevelDistance + (lvl - 1) * CONFIG.distanceGrowthPerLevel;
+    timeLimit = Math.max(CONFIG.minTimeLimit, CONFIG.baseTimeLimit - (lvl - 1) * CONFIG.timeShrinkPerLevel);
+    timeRemaining = timeLimit;
+
+    startLatLng = { lat: originLatLng.lat, lng: originLatLng.lng };
+    const destAngle = rand(0, Math.PI * 2);
+    destLatLng = offsetToLatLng(startLatLng, Math.cos(destAngle) * distance, Math.sin(destAngle) * distance);
+
+    playerLatLng = { lat: startLatLng.lat, lng: startLatLng.lng };
+    spottedAmount = 0;
+
+    const enemyCount = Math.min(2 + Math.floor((lvl - 1) / 2), 7);
+    enemies = [];
+
+    for (let i = 0; i < enemyCount; i++) {
+      const t = rand(0.2, 0.85);
+      const baseOffset = { x: Math.cos(destAngle) * distance * t, y: Math.sin(destAngle) * distance * t };
+      const perpAngle = destAngle + Math.PI / 2;
+      const offset = rand(-distance * 0.35, distance * 0.35);
+      const centerOffsetX = baseOffset.x + Math.cos(perpAngle) * offset;
+      const centerOffsetY = baseOffset.y + Math.sin(perpAngle) * offset;
+      const centerLatLng = offsetToLatLng(startLatLng, centerOffsetX, centerOffsetY);
+
+      const patrolRadius = rand(8, 18);
+      const angularSpeed = CONFIG.enemyPatrolAngularSpeed * rand(0.8, 1.3);
+
+      enemies.push({
+        centerLatLng,
+        radius: patrolRadius,
+        angle: rand(0, Math.PI * 2),
+        angularSpeed,
+        facing: rand(0, Math.PI * 2),
+        posLatLng: centerLatLng,
+      });
+    }
+
+    levelNumEl.textContent = lvl;
+  }
+
+  function updateEnemyPositionLatLng(e) {
+    const dx = Math.cos(e.angle) * e.radius;
+    const dy = Math.sin(e.angle) * e.radius;
+    e.posLatLng = offsetToLatLng(e.centerLatLng, dx, dy);
+  }
+
+  // ---------- Game loop ----------
+  function tick(dt) {
+    if (gameState !== "playing") return;
+
+    // Move player — either mock keys or real GPS (real GPS position arrives via watchPosition callback)
+    if (useMock) {
+      let mvx = 0, mvy = 0;
+      if (keysHeld.up) mvy -= 1;
+      if (keysHeld.down) mvy += 1;
+      if (keysHeld.left) mvx -= 1;
+      if (keysHeld.right) mvx += 1;
+      if (mvx !== 0 || mvy !== 0) {
+        const mag = Math.hypot(mvx, mvy);
+        const speed = CONFIG.mockKeySpeed * dt;
+        const offset = latLngToOffset(startLatLng, playerLatLng);
+        const newX = offset.x + (mvx / mag) * speed;
+        const newY = offset.y + (mvy / mag) * speed;
+        playerLatLng = offsetToLatLng(startLatLng, newX, newY);
+      }
+    }
+    // (real GPS mode updates playerLatLng asynchronously in onGpsUpdate)
+
+    // Move enemies along patrol circle
+    for (const e of enemies) {
+      e.angle += e.angularSpeed * dt;
+      updateEnemyPositionLatLng(e);
+      const nextAngle = e.angle + 0.01;
+      const nextDx = Math.cos(nextAngle) * e.radius;
+      const nextDy = Math.sin(nextAngle) * e.radius;
+      const nextPos = offsetToLatLng(e.centerLatLng, nextDx, nextDy);
+      e.facing = bearingBetween(e.posLatLng, nextPos);
+    }
+
+    // Apply simulated GPS jitter for detection purposes only
+    let detectionLatLng = playerLatLng;
+    if (gpsErrorMeters > 0) {
+      const offset = latLngToOffset(startLatLng, playerLatLng);
+      const jx = offset.x + rand(-gpsErrorMeters, gpsErrorMeters);
+      const jy = offset.y + rand(-gpsErrorMeters, gpsErrorMeters);
+      detectionLatLng = offsetToLatLng(startLatLng, jx, jy);
+    }
+
+    // Check cones
+    let seen = false;
+    for (const e of enemies) {
+      const d = metersBetween(detectionLatLng, e.posLatLng);
+      if (d <= CONFIG.coneRange) {
+        const angToPlayer = bearingBetween(e.posLatLng, detectionLatLng);
+        let diff = Math.abs(angToPlayer - e.facing);
+        while (diff > Math.PI) diff = Math.abs(diff - 2 * Math.PI);
+        if (diff <= (CONFIG.coneHalfAngleDeg * Math.PI / 180)) {
+          seen = true;
+          break;
+        }
+      }
+    }
+
+    if (seen) {
+      spottedAmount += dt / CONFIG.spottedFillTime;
+      spottedBar.classList.add("visible");
+      spottedFlash.style.opacity = Math.min(0.35, spottedAmount * 0.4);
+      playerMarker.getElement()?.classList.add("spotted");
+      if (spottedAmount >= 1) {
+        endGame("lose", "caught");
+        return;
+      }
+    } else {
+      spottedAmount -= dt / CONFIG.spottedFillTime * CONFIG.spottedDrainRate;
+      if (spottedAmount < 0) spottedAmount = 0;
+      spottedFlash.style.opacity = 0;
+      playerMarker.getElement()?.classList.remove("spotted");
+      if (spottedAmount === 0) spottedBar.classList.remove("visible");
+    }
+    spottedBarFill.style.width = (spottedAmount * 100) + "%";
+
+    // Timer
+    timeRemaining -= dt;
+    if (timeRemaining <= 0) {
+      timeRemaining = 0;
+      endGame("lose", "time");
+      return;
+    }
+    timerBlock.textContent = formatTime(timeRemaining);
+    timerBlock.classList.toggle("low", timeRemaining < 10);
+
+    // Win check
+    if (metersBetween(playerLatLng, destLatLng) < 4) {
+      endGame("win");
+      return;
+    }
+
+    renderFrame();
+  }
+
+  function renderFrame() {
+    playerMarker.setLatLng([playerLatLng.lat, playerLatLng.lng]);
+    map.panTo([playerLatLng.lat, playerLatLng.lng], { animate: false });
+
+    for (let i = 0; i < enemies.length; i++) {
+      const e = enemies[i];
+      enemyMarkers[i].setLatLng([e.posLatLng.lat, e.posLatLng.lng]);
+      updateConePolygon(coneLayers[i], e);
+    }
+
+    const remaining = Math.round(metersBetween(playerLatLng, destLatLng));
+    distReadout.textContent = remaining + "m to destination";
+  }
+
+  function endGame(result, reason) {
+    gameState = result;
+    if (watchId !== null && navigator.geolocation) {
+      // keep watch alive across retries; only stop on full teardown if needed
+    }
+    distReadout.style.display = "none";
+    spottedBar.classList.remove("visible");
+    spottedFlash.style.opacity = 0;
+
+    if (result === "win") {
+      const elapsed = timeLimit - timeRemaining;
+      const prevBest = bestTimes[level];
+      const isNewBest = prevBest === undefined || elapsed < prevBest;
+      if (isNewBest) bestTimes[level] = elapsed;
+
+      overlayTitle.textContent = "Made it";
+      overlayTitle.className = "success";
+      overlaySub.textContent = isNewBest ? "New best time for this level." : "Best for this level: " + formatTime(prevBest);
+      statsEl.style.display = "flex";
+      statsEl.innerHTML = '<div><b>' + formatTime(elapsed) + '</b>Time</div><div><b>' + level + '</b>Level</div>';
+      primaryBtn.textContent = "Next Level";
+      primaryBtn.onclick = () => { level += 1; showConfirmScreen(); };
+      confirmRow.style.display = "none";
+    } else {
+      overlayTitle.textContent = reason === "time" ? "Out of time" : "Spotted";
+      overlayTitle.className = "fail";
+      overlaySub.textContent = reason === "time"
+        ? "You ran out of time before reaching the destination."
+        : "A patrol caught sight of you for too long.";
+      statsEl.style.display = "none";
+      primaryBtn.textContent = "Retry Level";
+      primaryBtn.onclick = () => showConfirmScreen();
+      confirmRow.style.display = "none";
+    }
+    overlay.classList.remove("hidden");
+  }
+
+  // ---------- Confirm screen with mini map ----------
+  function showConfirmScreen() {
+    setupLevel(level);
+    gameState = "confirm";
+    overlayTitle.textContent = "Level " + level;
+    overlayTitle.className = "";
+    overlaySub.textContent = "Destination set " + Math.round(metersBetween(startLatLng, destLatLng)) + "m away. Check the route — reachable on foot, not blocked by water, fences, or private property?";
+    statsEl.style.display = "none";
+    primaryBtn.style.display = "none";
+    confirmRow.style.display = "flex";
+    confirmRow.innerHTML = "";
+    confirmMapEl.style.display = "block";
+
+    setTimeout(() => drawConfirmMap(), 50); // let layout settle before Leaflet measures container
+
+    const reroll = document.createElement("button");
+    reroll.className = "btn secondary";
+    reroll.textContent = "Reroll Spot";
+    reroll.onclick = () => showConfirmScreen();
+
+    const confirmBtn = document.createElement("button");
+    confirmBtn.className = "btn";
+    confirmBtn.textContent = "Looks Good — Go";
+    confirmBtn.onclick = startLevel;
+
+    confirmRow.appendChild(reroll);
+    confirmRow.appendChild(confirmBtn);
+    overlay.classList.remove("hidden");
+  }
+
+  function drawConfirmMap() {
+    if (confirmMapInstance) {
+      confirmMapInstance.remove();
+      confirmMapInstance = null;
+    }
+    confirmMapInstance = L.map("confirmMap", {
+      zoomControl: false,
+      attributionControl: false,
+      dragging: true,
+      scrollWheelZoom: false,
+      doubleClickZoom: false,
+    });
+
+    L.tileLayer(DARK_TILE_URL, { maxZoom: 20, subdomains: "abcd" }).addTo(confirmMapInstance);
+
+    const sMarker = L.marker([startLatLng.lat, startLatLng.lng], { icon: makeDotIcon("start-dot", 12) }).addTo(confirmMapInstance);
+    const dMarker = L.marker([destLatLng.lat, destLatLng.lng], { icon: makeDotIcon("dest-dot", 14) }).addTo(confirmMapInstance);
+    L.polyline([[startLatLng.lat, startLatLng.lng], [destLatLng.lat, destLatLng.lng]], { color: "#ffffff", weight: 1.5, opacity: 0.25, dashArray: "4,5" }).addTo(confirmMapInstance);
+
+    for (const e of enemies) {
+      L.circle([e.centerLatLng.lat, e.centerLatLng.lng], {
+        radius: e.radius + CONFIG.coneRange,
+        color: "#ff5d6c",
+        weight: 1,
+        fillColor: "#ff5d6c",
+        fillOpacity: 0.12,
+        opacity: 0.3,
+      }).addTo(confirmMapInstance);
+    }
+
+    const bounds = L.latLngBounds([[startLatLng.lat, startLatLng.lng], [destLatLng.lat, destLatLng.lng]]);
+    confirmMapInstance.fitBounds(bounds, { padding: [30, 30] });
+  }
+
+  function startLevel() {
+    gameState = "playing";
+    overlay.classList.add("hidden");
+    confirmMapEl.style.display = "none";
+    distReadout.style.display = "block";
+    primaryBtn.style.display = "block";
+
+    setupGameLayers();
+    map.setView([playerLatLng.lat, playerLatLng.lng], 18);
+
+    lastTick = performance.now();
+    requestAnimationFrame(loop);
+  }
+
+  function loop(now) {
+    const dt = Math.min(0.1, (now - lastTick) / 1000);
+    lastTick = now;
+    tick(dt);
+    if (gameState === "playing") {
+      requestAnimationFrame(loop);
+    }
+  }
+
+  // ---------- Real GPS ----------
+  function onGpsUpdate(pos) {
+    const { latitude, longitude, accuracy } = pos.coords;
+    if (!originLatLng) {
+      originLatLng = { lat: latitude, lng: longitude };
+      initMap(originLatLng);
+    }
+    if (!useMock) {
+      playerLatLng = { lat: latitude, lng: longitude };
+    }
+    if (accuracy != null) {
+      gpsStatusEl.textContent = "GPS: ±" + Math.round(accuracy) + "m";
+      gpsStatusEl.className = accuracy > 20 ? "err" : accuracy > 10 ? "warn" : "";
+    }
+  }
+
+  function onGpsError(err) {
+    gpsStatusEl.textContent = "GPS unavailable — using mock mode";
+    gpsStatusEl.className = "warn";
+    useMock = true;
+    mockToggle.checked = true;
+    if (!originLatLng) {
+      // fallback origin (Redmond, WA area) so the prototype still works without location permission
+      originLatLng = { lat: 47.6740, lng: -122.1215 };
+      initMap(originLatLng);
+    }
+  }
+
+  function initGeolocation() {
+    if (!navigator.geolocation) {
+      onGpsError(new Error("no geolocation"));
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(onGpsUpdate, onGpsError, { enableHighAccuracy: true, timeout: 8000 });
+    watchId = navigator.geolocation.watchPosition(onGpsUpdate, onGpsError, { enableHighAccuracy: true, maximumAge: 1000 });
+  }
+
+  // ---------- Input ----------
+  window.addEventListener("keydown", (e) => {
+    const k = e.key.toLowerCase();
+    if (k === "arrowup" || k === "w") keysHeld.up = true;
+    if (k === "arrowdown" || k === "s") keysHeld.down = true;
+    if (k === "arrowleft" || k === "a") keysHeld.left = true;
+    if (k === "arrowright" || k === "d") keysHeld.right = true;
+  });
+  window.addEventListener("keyup", (e) => {
+    const k = e.key.toLowerCase();
+    if (k === "arrowup" || k === "w") keysHeld.up = false;
+    if (k === "arrowdown" || k === "s") keysHeld.down = false;
+    if (k === "arrowleft" || k === "a") keysHeld.left = false;
+    if (k === "arrowright" || k === "d") keysHeld.right = false;
+  });
+
+  document.querySelectorAll(".dpad button").forEach((btn) => {
+    const dir = btn.dataset.dir;
+    const set = (v) => { keysHeld[dir] = v; };
+    btn.addEventListener("mousedown", () => set(true));
+    btn.addEventListener("mouseup", () => set(false));
+    btn.addEventListener("mouseleave", () => set(false));
+    btn.addEventListener("touchstart", (e) => { e.preventDefault(); set(true); });
+    btn.addEventListener("touchend", (e) => { e.preventDefault(); set(false); });
+  });
+
+  toggleDevBtn.addEventListener("click", () => devPanel.classList.toggle("hidden"));
+
+  gpsErrSlider.addEventListener("input", () => {
+    gpsErrorMeters = parseInt(gpsErrSlider.value, 10);
+    gpsErrLabel.textContent = gpsErrorMeters + "m";
+  });
+
+  mockToggle.addEventListener("change", () => {
+    useMock = mockToggle.checked;
+    gpsStatusEl.textContent = useMock ? "GPS: mock mode" : "GPS: live";
+    gpsStatusEl.className = "";
+  });
+
+  // ---------- Boot ----------
+  primaryBtn.onclick = () => {
+    if (!originLatLng) {
+      // still waiting on first GPS fix or fallback — try once more, then fall back
+      setTimeout(() => {
+        if (!originLatLng) onGpsError(new Error("timeout"));
+        showConfirmScreen();
+      }, 300);
+      gpsStatusEl.textContent = "Locating...";
+    } else {
+      showConfirmScreen();
+    }
+  };
+
+  initGeolocation();
+})();
+</script>
+</body>
+</html>
