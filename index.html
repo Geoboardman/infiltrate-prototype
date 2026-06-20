@@ -341,6 +341,10 @@
     <div class="row"><span>Simulated GPS error: <b id="gpsErrLabel">0m</b></span>
       <input type="range" id="gpsErrSlider" min="0" max="25" value="0" style="width:140px;">
     </div>
+    <div class="row">
+      <button class="btn secondary" id="copyLogBtn" style="padding:8px 14px;font-size:12px;">Copy Session Log</button>
+      <span id="logCount">0 events</span>
+    </div>
   </div>
 
 </div>
@@ -426,6 +430,21 @@
   let useMock = false;
   let bestTimes = {};
   let watchId = null;
+  let lastPannedLatLng = null;
+  let eventLog = [];
+  let sessionStartTime = null;
+  let lastGpsAccuracy = null;
+  let wasSeenLastTick = false;
+
+  function logEvent(type, extra) {
+    const entry = Object.assign({
+      t: sessionStartTime ? +(((performance.now() - sessionStartTime) / 1000).toFixed(1)) : 0,
+      type: type,
+      level: level,
+      gpsAccuracy: lastGpsAccuracy,
+    }, extra || {});
+    eventLog.push(entry);
+  }
 
   // Leaflet objects
   let map, playerMarker, startMarker, destMarker;
@@ -631,11 +650,20 @@
       spottedBar.classList.add("visible");
       spottedFlash.style.opacity = Math.min(0.35, spottedAmount * 0.4);
       playerMarker.getElement()?.classList.add("spotted");
+      if (!wasSeenLastTick) {
+        logEvent("spotted_start", { spottedAmount: +spottedAmount.toFixed(2) });
+      }
+      wasSeenLastTick = true;
       if (spottedAmount >= 1) {
+        logEvent("caught", { timeRemaining: +timeRemaining.toFixed(1) });
         endGame("lose", "caught");
         return;
       }
     } else {
+      if (wasSeenLastTick) {
+        logEvent("spotted_end", { spottedAmount: +spottedAmount.toFixed(2) });
+      }
+      wasSeenLastTick = false;
       spottedAmount -= dt / CONFIG.spottedFillTime * CONFIG.spottedDrainRate;
       if (spottedAmount < 0) spottedAmount = 0;
       spottedFlash.style.opacity = 0;
@@ -648,6 +676,7 @@
     timeRemaining -= dt;
     if (timeRemaining <= 0) {
       timeRemaining = 0;
+      logEvent("timeout", {});
       endGame("lose", "time");
       return;
     }
@@ -656,6 +685,7 @@
 
     // Win check
     if (metersBetween(playerLatLng, destLatLng) < 4) {
+      logEvent("win", { timeRemaining: +timeRemaining.toFixed(1) });
       endGame("win");
       return;
     }
@@ -665,7 +695,12 @@
 
   function renderFrame() {
     playerMarker.setLatLng([playerLatLng.lat, playerLatLng.lng]);
-    map.panTo([playerLatLng.lat, playerLatLng.lng], { animate: false });
+    // Only re-pan the map if the player moved enough to matter — avoids constant
+    // tile/GPU work for sub-meter GPS jitter, which is the main battery cost beyond GPS itself.
+    if (!lastPannedLatLng || metersBetween(lastPannedLatLng, playerLatLng) > 3) {
+      map.panTo([playerLatLng.lat, playerLatLng.lng], { animate: false });
+      lastPannedLatLng = { lat: playerLatLng.lat, lng: playerLatLng.lng };
+    }
 
     for (let i = 0; i < enemies.length; i++) {
       const e = enemies[i];
@@ -785,6 +820,14 @@
     distReadout.style.display = "block";
     primaryBtn.style.display = "block";
 
+    if (!sessionStartTime) sessionStartTime = performance.now();
+    wasSeenLastTick = false;
+    logEvent("level_start", {
+      distance: Math.round(metersBetween(startLatLng, destLatLng)),
+      enemyCount: enemies.length,
+      timeLimit: timeLimit,
+    });
+
     setupGameLayers();
     map.setView([playerLatLng.lat, playerLatLng.lng], 18);
 
@@ -812,6 +855,7 @@
       playerLatLng = { lat: latitude, lng: longitude };
     }
     if (accuracy != null) {
+      lastGpsAccuracy = Math.round(accuracy);
       gpsStatusEl.textContent = "GPS: ±" + Math.round(accuracy) + "m";
       gpsStatusEl.className = accuracy > 20 ? "err" : accuracy > 10 ? "warn" : "";
     }
@@ -835,7 +879,7 @@
       return;
     }
     navigator.geolocation.getCurrentPosition(onGpsUpdate, onGpsError, { enableHighAccuracy: true, timeout: 8000 });
-    watchId = navigator.geolocation.watchPosition(onGpsUpdate, onGpsError, { enableHighAccuracy: true, maximumAge: 1000 });
+    watchId = navigator.geolocation.watchPosition(onGpsUpdate, onGpsError, { enableHighAccuracy: true, maximumAge: 2000, timeout: 10000 });
   }
 
   // ---------- Input ----------
@@ -876,6 +920,78 @@
     gpsStatusEl.textContent = useMock ? "GPS: mock mode" : "GPS: live";
     gpsStatusEl.className = "";
   });
+
+  const copyLogBtn = document.getElementById("copyLogBtn");
+  const logCountEl = document.getElementById("logCount");
+
+  function refreshLogCount() {
+    logCountEl.textContent = eventLog.length + " events";
+  }
+  setInterval(refreshLogCount, 1000);
+
+  copyLogBtn.addEventListener("click", () => {
+    const summary = buildLogSummary();
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(summary).then(() => {
+        copyLogBtn.textContent = "Copied!";
+        setTimeout(() => { copyLogBtn.textContent = "Copy Session Log"; }, 1500);
+      }).catch(() => {
+        showLogFallback(summary);
+      });
+    } else {
+      showLogFallback(summary);
+    }
+  });
+
+  function showLogFallback(summary) {
+    // Some mobile browsers block clipboard API outside direct user gesture contexts;
+    // fall back to a selectable text box the user can manually copy.
+    const ta = document.createElement("textarea");
+    ta.value = summary;
+    ta.style.position = "fixed";
+    ta.style.top = "10%";
+    ta.style.left = "5%";
+    ta.style.width = "90%";
+    ta.style.height = "70%";
+    ta.style.zIndex = "9999";
+    ta.style.background = "#1b212c";
+    ta.style.color = "#e8edf2";
+    ta.style.fontSize = "11px";
+    ta.style.padding = "10px";
+    ta.style.borderRadius = "10px";
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    const closeBtn = document.createElement("button");
+    closeBtn.textContent = "Close";
+    closeBtn.className = "btn secondary";
+    closeBtn.style.position = "fixed";
+    closeBtn.style.top = "82%";
+    closeBtn.style.left = "5%";
+    closeBtn.style.zIndex = "9999";
+    closeBtn.onclick = () => { ta.remove(); closeBtn.remove(); };
+    document.body.appendChild(closeBtn);
+  }
+
+  function buildLogSummary() {
+    const wins = eventLog.filter(e => e.type === "win").length;
+    const catches = eventLog.filter(e => e.type === "caught").length;
+    const timeouts = eventLog.filter(e => e.type === "timeout").length;
+    const accuracies = eventLog.map(e => e.gpsAccuracy).filter(a => a != null);
+    const avgAcc = accuracies.length ? (accuracies.reduce((a,b) => a+b, 0) / accuracies.length).toFixed(1) : "n/a";
+
+    let out = "INFILTRATE SESSION LOG\n";
+    out += "Levels reached: " + level + " | Wins: " + wins + " | Caught: " + catches + " | Timeouts: " + timeouts + "\n";
+    out += "Avg GPS accuracy: ±" + avgAcc + "m\n";
+    out += "----\n";
+    for (const e of eventLog) {
+      out += "[" + e.t + "s] L" + e.level + " " + e.type;
+      const extras = Object.keys(e).filter(k => !["t","type","level"].includes(k)).map(k => k + "=" + e[k]);
+      if (extras.length) out += " (" + extras.join(", ") + ")";
+      out += "\n";
+    }
+    return out;
+  }
 
   // ---------- Boot ----------
   primaryBtn.onclick = () => {
